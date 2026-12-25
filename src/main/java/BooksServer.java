@@ -420,7 +420,7 @@ public class BooksServer {
         try {
             validateFilterParams(params);
         } catch (IllegalArgumentException e) {
-            // 400 = no logs at all
+            // A bad filter writes nothing to books.log
             send(ex, 400, e.getMessage());
             rlog(Level.FINE, "request #" + req + " duration: " + (System.currentTimeMillis() - t0) + "ms", req);
             return;
@@ -661,8 +661,7 @@ public class BooksServer {
     private static void sendJson(HttpExchange ex, int code, Object result, String err) throws IOException {
         JsonObject resp = new JsonObject();
         if (result != null) {
-            if (result instanceof Integer)     resp.addProperty("result", (Integer) result);
-            else if (result instanceof String) resp.addProperty("result", (String) result);
+            if (result instanceof Integer) resp.addProperty("result", (Integer) result);
             else if (result instanceof JsonElement) resp.add("result", (JsonElement) result);
         }
         if (err != null) resp.addProperty("errorMessage", err);
