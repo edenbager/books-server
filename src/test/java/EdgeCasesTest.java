@@ -73,13 +73,16 @@ public class EdgeCasesTest {
         assertEquals(400, send("POST", "/book", book("Fraction", "A", "2000", "19.99")).statusCode());
         assertEquals(400, send("POST", "/book", book("Too big", "A", "2000", "4294967297")).statusCode());
         assertEquals(400, send("POST", "/book", book("Huge", "A", "2000", "9".repeat(500_000))).statusCode());
+        assertEquals(400, send("POST", "/book", book("Huge", "A", "2000", "1e999999999")).statusCode());
         assertEquals(400, send("POST", "/book", book("Year", "A", "1965.9", "10")).statusCode());
         assertEquals(0, total(""));
+        assertEquals(200, send("POST", "/book", book("Whole", "A", "2000", "5.0")).statusCode());
     }
 
     @Test
-    public void createRejectsJsonWithoutQuotes() throws Exception {
+    public void createRejectsBrokenJson() throws Exception {
         assertEquals(400, send("POST", "/book", "{title=T;author=A;year=2000;price=5;genres=[NOVEL]}").statusCode());
+        assertEquals(400, send("POST", "/book", book("T", "A", "2000", "5") + " garbage").statusCode());
     }
 
     @Test
@@ -122,6 +125,20 @@ public class EdgeCasesTest {
         try (Socket lazy = new Socket("localhost", server.getAddress().getPort())) {
             lazy.getOutputStream().write("GET /books HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
             Thread.sleep(500);
+            assertEquals(200, send("GET", "/books/health", "").statusCode());
+        }
+    }
+
+    /** Many small requests whose answers are never read: here the headers alone fill the connection. */
+    @Test
+    public void aClientThatOnlyAsksDoesNotBlockTheOthers() throws Exception {
+        byte[] asks = "GET /books/health HTTP/1.1\r\nHost: x\r\n\r\n".repeat(150_000).getBytes(StandardCharsets.US_ASCII);
+        try (Socket lazy = new Socket("localhost", server.getAddress().getPort())) {
+            Thread writer = new Thread(() -> {
+                try { lazy.getOutputStream().write(asks); } catch (IOException closedByTheTest) { }
+            });
+            writer.start();
+            Thread.sleep(3000);
             assertEquals(200, send("GET", "/books/health", "").statusCode());
         }
     }

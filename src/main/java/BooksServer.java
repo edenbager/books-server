@@ -1,6 +1,8 @@
 import com.google.gson.*;
+import com.google.gson.stream.*;
 import com.sun.net.httpserver.*;
 import java.io.*;
+import java.math.BigDecimal;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
@@ -154,19 +156,21 @@ public class BooksServer {
     /**
      * Connects one exact path to its handler. createContext alone matches by prefix, so /bookshop reached /books.
      * Each request has its own thread, and the lock lets one at a time use the book list. The slow parts,
-     * reading the request and writing the reply, stay outside the lock, so a slow client holds up only itself.
+     * reading the request and sending the reply, stay outside the lock, so a slow client holds up only itself.
      */
     private static void route(HttpServer server, String path, HttpHandler handler) {
         server.createContext(path, ex -> {
             byte[] body = ex.getRequestBody().readAllBytes();
-            OutputStream client = ex.getResponseBody();
-            ByteArrayOutputStream reply = new ByteArrayOutputStream();
-            ex.setStreams(new ByteArrayInputStream(body), reply);
+            ex.setStreams(new ByteArrayInputStream(body), null);
+            Reply reply;
             synchronized (books) {
+                nextReply = null;
                 if (ex.getRequestURI().getPath().equals(path)) handler.handle(ex);
                 else send(ex, 404, "Not Found");
+                reply = nextReply;
             }
-            try (client) { reply.writeTo(client); }
+            ex.sendResponseHeaders(reply.code, reply.body.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(reply.body); }
         });
     }
 
@@ -227,7 +231,9 @@ public class BooksServer {
     private static void bookCreate(HttpExchange ex, int req) throws IOException {
         JsonObject body;
         try {
-            body = gson.getAdapter(JsonObject.class).fromJson(readBody(ex));  // JsonParser accepts broken JSON
+            JsonReader reader = new JsonReader(new StringReader(readBody(ex)));  // strict, unlike JsonParser
+            body = gson.getAdapter(JsonObject.class).read(reader);
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("text after the JSON");
         } catch (Exception e) {
             send(ex, 400, "Invalid JSON body");
             return;
@@ -565,7 +571,9 @@ public class BooksServer {
 
     /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
     private static int wholeNumber(JsonElement e) {
-        return Integer.parseInt(e.getAsString());
+        String text = e.getAsString();
+        if (text.length() > 20) throw new NumberFormatException("too long");  // huge numbers are slow to convert
+        return new BigDecimal(text).intValueExact();
     }
 
     /** Takes the raw query: splitting comes before decoding, so an encoded & or + stays part of the value. */
@@ -587,10 +595,14 @@ public class BooksServer {
         return new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     }
 
+    private record Reply(int code, byte[] body) {}
+
+    /** The reply of the request that holds the lock now. */
+    private static Reply nextReply;
+
+    /** Keeps the reply. route() sends it after the lock is released. */
     private static void send(HttpExchange ex, int code, String body) throws IOException {
-        byte[] b = body.getBytes(StandardCharsets.UTF_8);
-        ex.sendResponseHeaders(code, b.length);
-        try (OutputStream os = ex.getResponseBody()) { os.write(b); }
+        nextReply = new Reply(code, body.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void sendJson(HttpExchange ex, int code, Object result, String err) throws IOException {
