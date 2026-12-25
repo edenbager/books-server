@@ -183,4 +183,32 @@ public class LimitsTest {
     public void aPriceInQuotesIsNotANumber() throws Exception {
         assertEquals(400, create("\"T\"", "1965", "\"5\"", "[\"NOVEL\"]"));
     }
+
+    // ---------- what no test looked at ----------
+
+    /** Guard: no other test sends a letter outside English. The word is "shalom", written as codes. */
+    @Test
+    public void hebrewTitleComesBackTheSame() throws Exception {
+        String shalom = "\u05e9\u05dc\u05d5\u05dd";
+        assertEquals(200, create("\"" + shalom + "\"", "2000", "5", "[\"NOVEL\"]"));
+        assertEquals(shalom, JsonParser.parseString(send("GET", "/book?id=1", "").body())
+            .getAsJsonObject().getAsJsonObject("result").get("title").getAsString());
+    }
+
+    /**
+     * Guard: the network settings really work, and not only hold the right values. Without them a reply waits
+     * about 40 ms for the client. The middle time of 31 is used, so a few slow replies on a busy machine don't matter.
+     */
+    @Test
+    public void repliesDoNotWaitForTheClient() throws Exception {
+        long[] times = new long[31];
+        for (int i = 0; i < times.length; i++) {
+            long start = System.nanoTime();
+            send("GET", "/books/health", "");
+            times[i] = System.nanoTime() - start;
+        }
+        Arrays.sort(times);
+        long middle = times[times.length / 2] / 1_000_000;
+        assertTrue("the middle reply took " + middle + " ms", middle < 20);
+    }
 }

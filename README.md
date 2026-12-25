@@ -90,17 +90,19 @@ curl -X PUT "localhost:8574/logs/level?logger-name=books-logger&logger-level=DEB
 
 ## Tests
 
-59 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
+75 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
 
 `EdgeCasesTest` holds the bugs found in a later review: a price of 19.99 was stored as 19, an author with `+`, `&` or `%` broke the filter, `/bookshop` answered like `/books`, one stalled client blocked everyone, broken JSON was accepted, and a line break in a title could forge a log line. It also made replies on an open connection faster, from about 44 ms to 1 ms.
 
 `SmallMistakesTest` came from a check of the tests themselves: 24 small mistakes were put into the server on purpose, one at a time, and the tests noticed 13. These tests notice the other 11.
 
+`LimitsTest` sends requests that are too big, nested thousands of levels deep, or half empty. A few huge requests at once used to fill the memory, and a deeply nested title got no answer at all. It also checks that a Hebrew title comes back the same, and that the setting that makes replies fast really works.
+
 ```bash
 mvn test
 ```
 
-GitHub Actions runs the tests on every push, then builds the Docker image and checks `/books/health` in the running container.
+GitHub Actions runs the tests on every pull request and every push to `main`, then builds the Docker image and checks `/books/health` in the running container.
 
 ## What I'd improve
 
