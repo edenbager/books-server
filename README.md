@@ -77,7 +77,7 @@ curl "localhost:8574/books?price-bigger-than=50&author=frank%20herbert"
 
 Invalid numbers or unknown genres return `400`.
 
-Any other path returns `404`. A request or a reply that takes more than 30 seconds is cut off.
+Any other path returns `404`. A request body over 10 MB returns `413`. A request or a reply that takes more than 30 seconds is cut off.
 
 ## Logging
 

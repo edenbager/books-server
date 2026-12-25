@@ -126,6 +126,7 @@ public class BooksServer {
     // ======================== MAIN ========================
 
     static final int DEFAULT_PORT = 8574;
+    private static final int MAX_BODY = 10_000_000;  // bytes, 10 MB
 
     // The JDK server waits forever for a slow client unless these limits (in seconds) are set
     static {
@@ -160,17 +161,28 @@ public class BooksServer {
      */
     private static void route(HttpServer server, String path, HttpHandler handler) {
         server.createContext(path, ex -> {
-            byte[] body = ex.getRequestBody().readAllBytes();
+            InputStream in = ex.getRequestBody();
+            byte[] body = in.readNBytes(MAX_BODY + 1);  // one byte more than allowed shows that it is too big
+            boolean tooBig = body.length > MAX_BODY;
             ex.setStreams(new ByteArrayInputStream(body), null);
             Reply reply;
             synchronized (books) {
                 nextReply = null;
-                if (ex.getRequestURI().getPath().equals(path)) handler.handle(ex);
+                if (tooBig) send(ex, 413, "Request body is over 10 MB");
+                else if (ex.getRequestURI().getPath().equals(path)) handler.handle(ex);
                 else send(ex, 404, "Not Found");
                 reply = nextReply;
             }
             ex.sendResponseHeaders(reply.code, reply.body.length);
-            try (OutputStream os = ex.getResponseBody()) { os.write(reply.body); }
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(reply.body);
+                if (tooBig) {
+                    // Answer now, then read the rest without keeping it. Hanging up while the client
+                    // still sends could wipe the answer before the client reads it
+                    os.flush();
+                    in.transferTo(OutputStream.nullOutputStream());
+                }
+            }
         });
     }
 
