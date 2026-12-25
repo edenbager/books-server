@@ -44,7 +44,7 @@ Validation errors return `409` with `{"errorMessage": "..."}`:
 - year outside 1940-2100
 - price of 0 or less
 
-Invalid JSON, missing fields or a genre outside the accepted list return `400`.
+Invalid JSON, missing fields, a `year` or `price` that isn't a whole number or is too big for an `int`, or a genre outside the accepted list return `400`.
 
 ### Reading, updating and deleting a book
 
@@ -77,6 +77,8 @@ curl "localhost:8574/books?price-bigger-than=50&author=frank%20herbert"
 
 Invalid numbers or unknown genres return `400`.
 
+Any other path returns `404`. A request or a reply that takes more than 30 seconds is cut off.
+
 ## Logging
 
 Two loggers, `request-logger` and `books-logger`, with levels `ERROR`, `INFO` and `DEBUG`. Book events are written to `logs/books.log`. The level can be changed while the server is running:
@@ -88,7 +90,9 @@ curl -X PUT "localhost:8574/logs/level?logger-name=books-logger&logger-level=DEB
 
 ## Tests
 
-37 tests (JUnit 4) start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
+46 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
+
+`EdgeCasesTest` holds the bugs found in a later review: a price of 19.99 was stored as 19, an author with `+`, `&` or `%` broke the filter, `/bookshop` answered like `/books`, one stalled client blocked everyone, JSON with missing quotes was accepted, and a line break in a title could forge a log line. It also made replies on an open connection faster, from about 44 ms to 1 ms.
 
 ```bash
 mvn test
@@ -99,4 +103,4 @@ GitHub Actions runs the tests on every push, then builds the Docker image and ch
 ## What I'd improve
 
 - **Persist the data.** Books live in memory and disappear on restart.
-- **Split the single file.** All 593 lines are in one class. Separating handlers, filtering and logging would make it easier to read and test.
+- **Split the single file.** All the code is in one class. Separating handlers, filtering and logging would make it easier to read and test.

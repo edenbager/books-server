@@ -49,7 +49,9 @@ public class BooksServer {
             else if (l == Level.INFO)   levelStr = "INFO";
             else if (l == Level.SEVERE) levelStr = "ERROR";
             else                        levelStr = l.getName();
-            return dt.format(DTF) + " " + levelStr + ": " + record.getMessage() + "\n";
+            // A line break inside a title must not start a new, fake log line
+            String msg = record.getMessage().replace("\r", "\\r").replace("\n", "\\n");
+            return dt.format(DTF) + " " + levelStr + ": " + msg + "\n";
         }
     }
 
@@ -123,6 +125,14 @@ public class BooksServer {
 
     static final int DEFAULT_PORT = 8574;
 
+    // The JDK server waits forever for a slow client unless these limits (in seconds) are set
+    static {
+        System.setProperty("sun.net.httpserver.maxReqTime", "30");
+        System.setProperty("sun.net.httpserver.maxRspTime", "30");
+        // Send small replies at once. Without this each one waited about 40 ms for the client's TCP ACK
+        System.setProperty("sun.net.httpserver.nodelay", "true");
+    }
+
     public static void main(String[] args) throws Exception {
         HttpServer server = start(DEFAULT_PORT);
         System.out.println("Server started on port " + server.getAddress().getPort());
@@ -131,14 +141,33 @@ public class BooksServer {
     /** Starts the server on the given port (0 picks a free port, which the tests use). */
     static HttpServer start(int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
-        server.createContext("/books/health", BooksServer::handleHealth);
-        server.createContext("/books/total",  BooksServer::handleBooksTotal);
-        server.createContext("/books",        BooksServer::handleBooksGet);
-        server.createContext("/book",         BooksServer::handleBook);
-        server.createContext("/logs/level",   BooksServer::handleLogsLevel);
-        server.setExecutor(Executors.newSingleThreadExecutor());
+        route(server, "/books/health", BooksServer::handleHealth);
+        route(server, "/books/total",  BooksServer::handleBooksTotal);
+        route(server, "/books",        BooksServer::handleBooksGet);
+        route(server, "/book",         BooksServer::handleBook);
+        route(server, "/logs/level",   BooksServer::handleLogsLevel);
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         return server;
+    }
+
+    /**
+     * Connects one exact path to its handler. createContext alone matches by prefix, so /bookshop reached /books.
+     * Each request has its own thread, and the lock lets one at a time use the book list. The slow parts,
+     * reading the request and writing the reply, stay outside the lock, so a slow client holds up only itself.
+     */
+    private static void route(HttpServer server, String path, HttpHandler handler) {
+        server.createContext(path, ex -> {
+            byte[] body = ex.getRequestBody().readAllBytes();
+            OutputStream client = ex.getResponseBody();
+            ByteArrayOutputStream reply = new ByteArrayOutputStream();
+            ex.setStreams(new ByteArrayInputStream(body), reply);
+            synchronized (books) {
+                if (ex.getRequestURI().getPath().equals(path)) handler.handle(ex);
+                else send(ex, 404, "Not Found");
+            }
+            try (client) { reply.writeTo(client); }
+        });
     }
 
     static void stop(HttpServer server) {
@@ -148,9 +177,11 @@ public class BooksServer {
 
     /** Clears all books and counters. Used by the tests to start each one from a clean state. */
     static void reset() {
-        books.clear();
-        nextId = 1;
-        requestCounter = 0;
+        synchronized (books) {
+            books.clear();
+            nextId = 1;
+            requestCounter = 0;
+        }
     }
 
     // ======================== /books/health ========================
@@ -196,7 +227,7 @@ public class BooksServer {
     private static void bookCreate(HttpExchange ex, int req) throws IOException {
         JsonObject body;
         try {
-            body = JsonParser.parseString(readBody(ex)).getAsJsonObject();
+            body = gson.getAdapter(JsonObject.class).fromJson(readBody(ex));  // JsonParser accepts broken JSON
         } catch (Exception e) {
             send(ex, 400, "Invalid JSON body");
             return;
@@ -208,8 +239,8 @@ public class BooksServer {
         try {
             title  = body.get("title").getAsString();
             author = body.get("author").getAsString();
-            year   = body.get("year").getAsInt();
-            price  = body.get("price").getAsInt();
+            year   = wholeNumber(body.get("year"));
+            price  = wholeNumber(body.get("price"));
             body.get("genres").getAsJsonArray().forEach(e -> genres.add(e.getAsString()));
         } catch (Exception e) {
             send(ex, 400, "Missing or invalid fields in request body");
@@ -260,7 +291,7 @@ public class BooksServer {
     // ---- GET /book ----
 
     private static void bookGet(HttpExchange ex, int req) throws IOException {
-        Map<String, String> params = parseQuery(ex.getRequestURI().getQuery());
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
         int id;
         try {
             id = Integer.parseInt(params.get("id"));
@@ -285,7 +316,7 @@ public class BooksServer {
     // ---- PUT /book ----
 
     private static void bookUpdate(HttpExchange ex, int req) throws IOException {
-        Map<String, String> params = parseQuery(ex.getRequestURI().getQuery());
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
         int id, newPrice;
         try {
             id = Integer.parseInt(params.get("id"));
@@ -326,7 +357,7 @@ public class BooksServer {
     // ---- DELETE /book ----
 
     private static void bookDelete(HttpExchange ex, int req) throws IOException {
-        Map<String, String> params = parseQuery(ex.getRequestURI().getQuery());
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
         int id;
         try {
             id = Integer.parseInt(params.get("id"));
@@ -367,7 +398,7 @@ public class BooksServer {
             return;
         }
 
-        Map<String, String> params = parseQuery(ex.getRequestURI().getQuery());
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
         try {
             validateFilterParams(params);
         } catch (IllegalArgumentException e) {
@@ -404,7 +435,7 @@ public class BooksServer {
             return;
         }
 
-        Map<String, String> params = parseQuery(ex.getRequestURI().getQuery());
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
         try {
             validateFilterParams(params);
         } catch (IllegalArgumentException e) {
@@ -431,7 +462,7 @@ public class BooksServer {
         rlog(Level.INFO,
             "Incoming request | #" + req + " | resource: /logs/level | HTTP Verb " + method, req);
 
-        Map<String, String> params = parseQuery(ex.getRequestURI().getQuery());
+        Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
 
         if ("GET".equals(method)) {
             Logger logger = loggerByName(params.get("logger-name"));
@@ -532,6 +563,12 @@ public class BooksServer {
         return o;
     }
 
+    /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
+    private static int wholeNumber(JsonElement e) {
+        return Integer.parseInt(e.getAsString());
+    }
+
+    /** Takes the raw query: splitting comes before decoding, so an encoded & or + stays part of the value. */
     static Map<String, String> parseQuery(String query) {
         Map<String, String> map = new HashMap<>();
         if (query == null || query.isEmpty()) return map;
