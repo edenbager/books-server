@@ -128,9 +128,10 @@ public class SmallMistakesTest {
         }
     }
 
-    /** Checks the setting only: waiting for the real timeout would take 30 seconds. */
+    /** Checks the settings only: waiting for the real timeout would take 30 seconds. */
     @Test
-    public void slowClientsAreCutOffAfterThirtySeconds() {
+    public void networkSettingsAreOn() {
+        assertEquals("true", System.getProperty("sun.net.httpserver.nodelay"));
         assertEquals("30", System.getProperty("sun.net.httpserver.maxReqTime"));
         assertEquals("30", System.getProperty("sun.net.httpserver.maxRspTime"));
     }
