@@ -132,13 +132,13 @@ public class EdgeCasesTest {
     /** Many small requests whose answers are never read: here the headers alone fill the connection. */
     @Test
     public void aClientThatOnlyAsksDoesNotBlockTheOthers() throws Exception {
-        byte[] asks = "GET /books/health HTTP/1.1\r\nHost: x\r\n\r\n".repeat(150_000).getBytes(StandardCharsets.US_ASCII);
+        byte[] asks = "GET /books/health HTTP/1.1\r\nHost: x\r\n\r\n".repeat(400_000).getBytes(StandardCharsets.US_ASCII);
         try (Socket lazy = new Socket("localhost", server.getAddress().getPort())) {
             Thread writer = new Thread(() -> {
                 try { lazy.getOutputStream().write(asks); } catch (IOException closedByTheTest) { }
             });
             writer.start();
-            Thread.sleep(3000);
+            Thread.sleep(8000);  // the server needs a while to fill the connection
             assertEquals(200, send("GET", "/books/health", "").statusCode());
         }
     }
