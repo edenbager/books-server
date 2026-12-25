@@ -14,7 +14,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Scanner;
 
 import static org.junit.Assert.assertEquals;
@@ -105,6 +107,39 @@ public class LimitsTest {
             assertTrue(replies, replies.endsWith("OK"));  // the real next request, on the same connection
         }
         assertEquals(1, total(""));
+    }
+
+    /** pom.xml gives the tests 256 MB. Keeping 10 MB for each of these 40 clients would not fit. */
+    @Test
+    public void refusedRequestsDoNotFillTheMemory() throws Exception {
+        byte[] request = ("POST /book HTTP/1.1\r\nHost: x\r\nContent-Length: 2000000000\r\n\r\n"
+            + " ".repeat(TEN_MB + 1)).getBytes(StandardCharsets.US_ASCII);
+        List<Socket> sockets = new ArrayList<>();
+        try {
+            for (int i = 0; i < 40; i++) {
+                Socket socket = new Socket("localhost", server.getAddress().getPort());
+                sockets.add(socket);
+                socket.setSoTimeout(10_000);
+                socket.getOutputStream().write(request);
+                assertEquals('H', socket.getInputStream().read());  // the start of "HTTP/1.1 413"
+            }
+        } finally {
+            for (Socket socket : sockets) socket.close();
+        }
+    }
+
+    /** One request made only of brackets used to take over 1 GB, and a few at once stopped the server for good. */
+    @Test
+    public void aBodyOfOnlyBracketsDoesNotFillTheMemory() throws Exception {
+        assertEquals(400, send("POST", "/book", "[".repeat(TEN_MB)).statusCode());
+    }
+
+    /** The same inside a field: a field the server doesn't know, and the genres. */
+    @Test
+    public void millionsOfSmallValuesDoNotFillTheMemory() throws Exception {
+        String objects = "[" + "{},".repeat(3_000_000) + "{}]";
+        assertEquals(200, create("\"T\",\"extra\":" + objects, "2000", "5", "[\"NOVEL\"]"));
+        assertEquals(400, create("\"U\"", "2000", "5", objects));
     }
 
     /** Guard: a request of exactly 10 MB is still fine. */

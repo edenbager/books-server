@@ -164,6 +164,7 @@ public class BooksServer {
             InputStream in = ex.getRequestBody();
             byte[] body = in.readNBytes(MAX_BODY + 1);  // one byte more than allowed shows that it is too big
             boolean tooBig = body.length > MAX_BODY;
+            if (tooBig) body = new byte[0];  // free the 10 MB now: reading the rest can take 30 seconds
             ex.setStreams(new ByteArrayInputStream(body), null);
             Reply reply;
             synchronized (books) {
@@ -243,9 +244,7 @@ public class BooksServer {
     private static void bookCreate(HttpExchange ex, int req) throws IOException {
         JsonObject body;
         try {
-            JsonReader reader = new JsonReader(new StringReader(readBody(ex)));  // strict, unlike JsonParser
-            body = gson.getAdapter(JsonObject.class).read(reader);
-            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("text after the JSON");
+            body = readBookFields(readBody(ex));
         } catch (Exception e) {
             send(ex, 400, "Invalid JSON body");
             return;
@@ -255,13 +254,12 @@ public class BooksServer {
         int year, price;
         List<String> genres = new ArrayList<>();
         try {
-            title  = text(body.get("title"));
-            author = text(body.get("author"));
+            title  = body.get("title").getAsString();
+            author = body.get("author").getAsString();
             year   = wholeNumber(body.get("year"));
             price  = wholeNumber(body.get("price"));
-            JsonElement list = body.get("genres");
-            if (!list.isJsonArray() || list.getAsJsonArray().isEmpty()) throw new IllegalArgumentException("no genres");
-            list.getAsJsonArray().forEach(e -> genres.add(text(e)));
+            body.getAsJsonArray("genres").forEach(e -> genres.add(e.getAsString()));
+            if (genres.isEmpty()) throw new IllegalArgumentException("no genres");
         } catch (Exception e) {
             send(ex, 400, "Missing or invalid fields in request body");
             return;
@@ -584,18 +582,49 @@ public class BooksServer {
         return o;
     }
 
-    // The next two check the type first. Gson's own error message holds the whole value, and building
-    // it for a value nested thousands of levels deep overflows the stack.
+    /**
+     * Reads the JSON piece by piece and keeps only the five fields of a book. Building the whole JSON in memory
+     * first took over 1 GB for a 10 MB body of brackets.
+     */
+    private static JsonObject readBookFields(String json) throws IOException {
+        JsonReader reader = new JsonReader(new StringReader(json));  // strict, unlike JsonParser
+        JsonObject fields = new JsonObject();
+        reader.beginObject();
+        while (reader.hasNext()) {
+            String name = reader.nextName();
+            switch (name) {
+                case "title": case "author": fields.add(name, readValue(reader, JsonToken.STRING)); break;
+                case "year":  case "price":  fields.add(name, readValue(reader, JsonToken.NUMBER)); break;
+                case "genres":               fields.add(name, readTexts(reader)); break;
+                default: reader.skipValue();
+            }
+        }
+        reader.endObject();
+        if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("text after the JSON");
+        return fields;
+    }
 
-    /** Reads a text or throws. getAsString() alone also accepted 5, true and ["T"]. */
-    private static String text(JsonElement e) {
-        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("not a text");
-        return e.getAsString();
+    /** Reads one value. A value of another type is skipped and becomes null, so that bookCreate refuses it. */
+    private static JsonElement readValue(JsonReader reader, JsonToken type) throws IOException {
+        if (reader.peek() == type) return new JsonPrimitive(reader.nextString());
+        reader.skipValue();
+        return JsonNull.INSTANCE;
+    }
+
+    private static JsonElement readTexts(JsonReader reader) throws IOException {
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+            reader.skipValue();
+            return JsonNull.INSTANCE;
+        }
+        JsonArray list = new JsonArray();
+        reader.beginArray();
+        while (reader.hasNext()) list.add(readValue(reader, JsonToken.STRING));
+        reader.endArray();
+        return list;
     }
 
     /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
     private static int wholeNumber(JsonElement e) {
-        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) throw new NumberFormatException("not a number");
         String text = e.getAsString();
         if (text.length() > 20) throw new NumberFormatException("too long");  // huge numbers are slow to convert
         return new BigDecimal(text).intValueExact();
