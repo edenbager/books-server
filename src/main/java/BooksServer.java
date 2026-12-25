@@ -625,9 +625,8 @@ public class BooksServer {
 
     /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
     private static int wholeNumber(JsonElement e) {
-        String text = e.getAsString();
-        if (text.length() > 20) throw new NumberFormatException("too long");  // huge numbers are slow to convert
-        return new BigDecimal(text).intValueExact();
+        // Always quick: Gson has already refused a number of more than about 1,000 characters
+        return new BigDecimal(e.getAsString()).intValueExact();
     }
 
     /** Takes the raw query: splitting comes before decoding, so an encoded & or + stays part of the value. */

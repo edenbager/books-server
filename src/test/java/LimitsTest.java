@@ -219,6 +219,12 @@ public class LimitsTest {
         assertEquals(400, create("\"T\"", "1965", "\"5\"", "[\"NOVEL\"]"));
     }
 
+    /** Used to be refused for its length, although it is exactly 5. */
+    @Test
+    public void aWholeNumberMayHaveManyZeros() throws Exception {
+        assertEquals(200, create("\"T\"", "2000", "5." + "0".repeat(25), "[\"NOVEL\"]"));
+    }
+
     // ---------- what no test looked at ----------
 
     /** Guard: no other test sends a letter outside English. The word is "shalom", written as codes. */
