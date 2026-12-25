@@ -232,7 +232,8 @@ public class LimitsTest {
 
     /**
      * Guard: the network settings really work, and not only hold the right values. Without them a reply waits
-     * about 40 ms for the client. The middle time of 31 is used, so a few slow replies on a busy machine don't matter.
+     * about 40 ms for the client, except the first few. A busy machine makes many of the 31 replies slow, but never
+     * all of them, so the sixth fastest is checked. The middle one failed 10 of 20 runs on a busy machine.
      */
     @Test
     public void repliesDoNotWaitForTheClient() throws Exception {
@@ -243,7 +244,7 @@ public class LimitsTest {
             times[i] = System.nanoTime() - start;
         }
         Arrays.sort(times);
-        long middle = times[times.length / 2] / 1_000_000;
-        assertTrue("the middle reply took " + middle + " ms", middle < 20);
+        long sixth = times[5] / 1_000_000;
+        assertTrue("the sixth fastest reply took " + sixth + " ms", sixth < 20);
     }
 }
