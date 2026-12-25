@@ -113,4 +113,74 @@ public class LimitsTest {
         String book = book("\"T\"", "2000", "5", "[\"NOVEL\"]");
         assertEquals(200, send("POST", "/book", book + " ".repeat(TEN_MB - book.length())).statusCode());
     }
+
+    // ---------- deep nesting ----------
+
+    private static final String DEEP_LIST = "[".repeat(100_000) + "]".repeat(100_000);
+    private static final String DEEP_OBJECT = "{\"a\":".repeat(100_000) + "1" + "}".repeat(100_000);
+
+    @Test
+    public void deeplyNestedTitleGetsAnAnswer() throws Exception {
+        assertEquals(400, create(DEEP_LIST, "2000", "5", "[\"NOVEL\"]"));
+    }
+
+    @Test
+    public void deeplyNestedYearGetsAnAnswer() throws Exception {
+        assertEquals(400, create("\"T\"", DEEP_OBJECT, "5", "[\"NOVEL\"]"));
+    }
+
+    @Test
+    public void deeplyNestedPriceGetsAnAnswer() throws Exception {
+        assertEquals(400, create("\"T\"", "2000", DEEP_LIST, "[\"NOVEL\"]"));
+    }
+
+    @Test
+    public void deeplyNestedGenreGetsAnAnswer() throws Exception {
+        assertEquals(400, create("\"T\"", "2000", "5", DEEP_LIST));
+    }
+
+    @Test
+    public void deeplyNestedObjectAsGenresGetsAnAnswer() throws Exception {
+        assertEquals(400, create("\"T\"", "2000", "5", DEEP_OBJECT));
+    }
+
+    /** Guard: the whole body, an unclosed one, and a field the server doesn't know (ignored, as always). */
+    @Test
+    public void deepNestingElsewhereGetsAnAnswer() throws Exception {
+        assertEquals(400, send("POST", "/book", DEEP_LIST).statusCode());
+        assertEquals(400, send("POST", "/book", DEEP_OBJECT).statusCode());
+        assertEquals(400, send("POST", "/book", "[".repeat(100_000)).statusCode());
+        assertEquals(200, create("\"T\",\"extra\":" + DEEP_LIST, "2000", "5", "[\"NOVEL\"]"));
+    }
+
+    // ---------- empty genres, numbers as text ----------
+
+    @Test
+    public void aBookNeedsAGenre() throws Exception {
+        assertEquals(400, create("\"T\"", "2000", "5", "[]"));
+        assertEquals(0, total(""));
+    }
+
+    @Test
+    public void aCommaAloneIsNotAGenreFilter() throws Exception {
+        assertEquals(400, send("GET", "/books?genres=,", "").statusCode());
+        assertEquals(400, send("GET", "/books/total?genres=,,", "").statusCode());
+    }
+
+    /** Guard: a comma after a real genre always worked, and still does. */
+    @Test
+    public void aCommaAfterAGenreIsFine() throws Exception {
+        create("\"T\"", "2000", "5", "[\"NOVEL\"]");
+        assertEquals(1, total("?genres=NOVEL,"));
+    }
+
+    @Test
+    public void aYearInQuotesIsNotANumber() throws Exception {
+        assertEquals(400, create("\"T\"", "\"1965\"", "5", "[\"NOVEL\"]"));
+    }
+
+    @Test
+    public void aPriceInQuotesIsNotANumber() throws Exception {
+        assertEquals(400, create("\"T\"", "1965", "\"5\"", "[\"NOVEL\"]"));
+    }
 }

@@ -44,7 +44,7 @@ Validation errors return `409` with `{"errorMessage": "..."}`:
 - year outside 1940-2100
 - price of 0 or less
 
-Invalid JSON, missing fields, a `year` or `price` that isn't a whole number or is too big for an `int`, or a genre outside the accepted list return `400`.
+Invalid JSON, missing fields, a `year` or `price` that isn't a whole number (`"1965"` in quotes is text) or is too big for an `int`, an empty genre list, or a genre outside the accepted list return `400`.
 
 ### Reading, updating and deleting a book
 
@@ -75,7 +75,7 @@ Example response of `GET /book?id=1`:
 curl "localhost:8574/books?price-bigger-than=50&author=frank%20herbert"
 ```
 
-Invalid numbers or unknown genres return `400`.
+Invalid numbers, unknown genres or a `genres` filter with no genre in it return `400`.
 
 Any other path returns `404`. A request body over 10 MB returns `413`. A request or a reply that takes more than 30 seconds is cut off.
 

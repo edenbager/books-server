@@ -259,7 +259,9 @@ public class BooksServer {
             author = text(body.get("author"));
             year   = wholeNumber(body.get("year"));
             price  = wholeNumber(body.get("price"));
-            body.get("genres").getAsJsonArray().forEach(e -> genres.add(text(e)));
+            JsonElement list = body.get("genres");
+            if (!list.isJsonArray() || list.getAsJsonArray().isEmpty()) throw new IllegalArgumentException("no genres");
+            list.getAsJsonArray().forEach(e -> genres.add(text(e)));
         } catch (Exception e) {
             send(ex, 400, "Missing or invalid fields in request body");
             return;
@@ -522,6 +524,7 @@ public class BooksServer {
         }
         if (params.containsKey("genres")) {
             String[] gs = params.get("genres").split(",");
+            if (gs.length == 0) throw new IllegalArgumentException("No genre in parameter: genres");  // only commas
             for (String g : gs) {
                 if (!VALID_GENRES.contains(g.trim())) {
                     throw new IllegalArgumentException("Invalid genre: " + g.trim());
@@ -581,15 +584,19 @@ public class BooksServer {
         return o;
     }
 
+    // The next two check the type first. Gson's own error message holds the whole value, and building
+    // it for a value nested thousands of levels deep overflows the stack.
+
     /** Reads a text or throws. getAsString() alone also accepted 5, true and ["T"]. */
     private static String text(JsonElement e) {
-        if (!e.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("not a text");
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("not a text");
         return e.getAsString();
     }
 
     /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
     private static int wholeNumber(JsonElement e) {
-        String text = e.getAsJsonPrimitive().getAsString();
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) throw new NumberFormatException("not a number");
+        String text = e.getAsString();
         if (text.length() > 20) throw new NumberFormatException("too long");  // huge numbers are slow to convert
         return new BigDecimal(text).intValueExact();
     }
