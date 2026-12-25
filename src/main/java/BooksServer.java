@@ -243,11 +243,11 @@ public class BooksServer {
         int year, price;
         List<String> genres = new ArrayList<>();
         try {
-            title  = body.get("title").getAsString();
-            author = body.get("author").getAsString();
+            title  = text(body.get("title"));
+            author = text(body.get("author"));
             year   = wholeNumber(body.get("year"));
             price  = wholeNumber(body.get("price"));
-            body.get("genres").getAsJsonArray().forEach(e -> genres.add(e.getAsString()));
+            body.get("genres").getAsJsonArray().forEach(e -> genres.add(text(e)));
         } catch (Exception e) {
             send(ex, 400, "Missing or invalid fields in request body");
             return;
@@ -569,9 +569,15 @@ public class BooksServer {
         return o;
     }
 
+    /** Reads a text or throws. getAsString() alone also accepted 5, true and ["T"]. */
+    private static String text(JsonElement e) {
+        if (!e.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("not a text");
+        return e.getAsString();
+    }
+
     /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
     private static int wholeNumber(JsonElement e) {
-        String text = e.getAsString();
+        String text = e.getAsJsonPrimitive().getAsString();
         if (text.length() > 20) throw new NumberFormatException("too long");  // huge numbers are slow to convert
         return new BigDecimal(text).intValueExact();
     }
