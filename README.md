@@ -44,7 +44,7 @@ Validation errors return `409` with `{"errorMessage": "..."}`:
 - year outside 1940-2100
 - price of 0 or less
 
-Invalid JSON, missing fields, a `year` or `price` that isn't a whole number or is too big for an `int`, or a genre outside the accepted list return `400`.
+Invalid JSON, missing fields, a `year` or `price` that isn't a whole number (`"1965"` in quotes is text) or is too big for an `int`, an empty genre list, or a genre outside the accepted list return `400`.
 
 ### Reading, updating and deleting a book
 
@@ -75,9 +75,9 @@ Example response of `GET /book?id=1`:
 curl "localhost:8574/books?price-bigger-than=50&author=frank%20herbert"
 ```
 
-Invalid numbers or unknown genres return `400`.
+Invalid numbers, unknown genres or a `genres` filter with no genre in it return `400`.
 
-Any other path returns `404`. A request or a reply that takes more than 30 seconds is cut off.
+Any other path returns `404`. A request body over 10 MB returns `413`. A request or a reply that takes more than 30 seconds is cut off.
 
 ## Logging
 
@@ -90,15 +90,19 @@ curl -X PUT "localhost:8574/logs/level?logger-name=books-logger&logger-level=DEB
 
 ## Tests
 
-47 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
+80 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
 
 `EdgeCasesTest` holds the bugs found in a later review: a price of 19.99 was stored as 19, an author with `+`, `&` or `%` broke the filter, `/bookshop` answered like `/books`, one stalled client blocked everyone, broken JSON was accepted, and a line break in a title could forge a log line. It also made replies on an open connection faster, from about 44 ms to 1 ms.
+
+`SmallMistakesTest` came from a check of the tests themselves: 24 small mistakes were put into the server on purpose, one at a time, and the tests noticed 13. These tests notice the other 11.
+
+`LimitsTest` sends requests that are too big, nested thousands of levels deep, or half empty. A few huge requests at once used to fill the memory, and a deeply nested title got no answer at all. A few bodies made only of brackets stopped the server for good. The tests run with 256 MB of memory, so a request that takes too much fails a test. It also checks that a Hebrew title comes back the same, and that the setting that makes replies fast really works.
 
 ```bash
 mvn test
 ```
 
-GitHub Actions runs the tests on every push, then builds the Docker image and checks `/books/health` in the running container.
+GitHub Actions runs the tests on every pull request and every push to `main`, then builds the Docker image and checks `/books/health` in the running container.
 
 ## What I'd improve
 

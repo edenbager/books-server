@@ -31,7 +31,7 @@ public class BooksServer {
             this.author = author;
             this.year = year;
             this.price = price;
-            this.genres = new ArrayList<>(genres);
+            this.genres = new ArrayList<>(new LinkedHashSet<>(genres));  // each genre once, in the order given
         }
     }
 
@@ -126,6 +126,7 @@ public class BooksServer {
     // ======================== MAIN ========================
 
     static final int DEFAULT_PORT = 8574;
+    private static final int MAX_BODY = 10_000_000;  // bytes, 10 MB
 
     // The JDK server waits forever for a slow client unless these limits (in seconds) are set
     static {
@@ -160,17 +161,29 @@ public class BooksServer {
      */
     private static void route(HttpServer server, String path, HttpHandler handler) {
         server.createContext(path, ex -> {
-            byte[] body = ex.getRequestBody().readAllBytes();
+            InputStream in = ex.getRequestBody();
+            byte[] body = in.readNBytes(MAX_BODY + 1);  // one byte more than allowed shows that it is too big
+            boolean tooBig = body.length > MAX_BODY;
+            if (tooBig) body = new byte[0];  // free the 10 MB now: reading the rest can take 30 seconds
             ex.setStreams(new ByteArrayInputStream(body), null);
             Reply reply;
             synchronized (books) {
                 nextReply = null;
-                if (ex.getRequestURI().getPath().equals(path)) handler.handle(ex);
+                if (tooBig) send(ex, 413, "Request body is over 10 MB");
+                else if (ex.getRequestURI().getPath().equals(path)) handler.handle(ex);
                 else send(ex, 404, "Not Found");
                 reply = nextReply;
             }
             ex.sendResponseHeaders(reply.code, reply.body.length);
-            try (OutputStream os = ex.getResponseBody()) { os.write(reply.body); }
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(reply.body);
+                if (tooBig) {
+                    // Answer now, then read the rest without keeping it. Hanging up while the client
+                    // still sends could wipe the answer before the client reads it
+                    os.flush();
+                    in.transferTo(OutputStream.nullOutputStream());
+                }
+            }
         });
     }
 
@@ -231,9 +244,7 @@ public class BooksServer {
     private static void bookCreate(HttpExchange ex, int req) throws IOException {
         JsonObject body;
         try {
-            JsonReader reader = new JsonReader(new StringReader(readBody(ex)));  // strict, unlike JsonParser
-            body = gson.getAdapter(JsonObject.class).read(reader);
-            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("text after the JSON");
+            body = readBookFields(readBody(ex));
         } catch (Exception e) {
             send(ex, 400, "Invalid JSON body");
             return;
@@ -247,7 +258,8 @@ public class BooksServer {
             author = body.get("author").getAsString();
             year   = wholeNumber(body.get("year"));
             price  = wholeNumber(body.get("price"));
-            body.get("genres").getAsJsonArray().forEach(e -> genres.add(e.getAsString()));
+            body.getAsJsonArray("genres").forEach(e -> genres.add(e.getAsString()));
+            if (genres.isEmpty()) throw new IllegalArgumentException("no genres");
         } catch (Exception e) {
             send(ex, 400, "Missing or invalid fields in request body");
             return;
@@ -408,7 +420,7 @@ public class BooksServer {
         try {
             validateFilterParams(params);
         } catch (IllegalArgumentException e) {
-            // 400 = no logs at all
+            // A bad filter writes nothing to books.log
             send(ex, 400, e.getMessage());
             rlog(Level.FINE, "request #" + req + " duration: " + (System.currentTimeMillis() - t0) + "ms", req);
             return;
@@ -510,6 +522,7 @@ public class BooksServer {
         }
         if (params.containsKey("genres")) {
             String[] gs = params.get("genres").split(",");
+            if (gs.length == 0) throw new IllegalArgumentException("No genre in parameter: genres");  // only commas
             for (String g : gs) {
                 if (!VALID_GENRES.contains(g.trim())) {
                     throw new IllegalArgumentException("Invalid genre: " + g.trim());
@@ -569,11 +582,51 @@ public class BooksServer {
         return o;
     }
 
+    /**
+     * Reads the JSON piece by piece and keeps only the five fields of a book. Building the whole JSON in memory
+     * first took over 1 GB for a 10 MB body of brackets.
+     */
+    private static JsonObject readBookFields(String json) throws IOException {
+        JsonReader reader = new JsonReader(new StringReader(json));  // strict, unlike JsonParser
+        JsonObject fields = new JsonObject();
+        reader.beginObject();
+        while (reader.hasNext()) {
+            String name = reader.nextName();
+            switch (name) {
+                case "title": case "author": fields.add(name, readValue(reader, JsonToken.STRING)); break;
+                case "year":  case "price":  fields.add(name, readValue(reader, JsonToken.NUMBER)); break;
+                case "genres":               fields.add(name, readTexts(reader)); break;
+                default: reader.skipValue();
+            }
+        }
+        reader.endObject();
+        if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("text after the JSON");
+        return fields;
+    }
+
+    /** Reads one value. A value of another type is skipped and becomes null, so that bookCreate refuses it. */
+    private static JsonElement readValue(JsonReader reader, JsonToken type) throws IOException {
+        if (reader.peek() == type) return new JsonPrimitive(reader.nextString());
+        reader.skipValue();
+        return JsonNull.INSTANCE;
+    }
+
+    private static JsonElement readTexts(JsonReader reader) throws IOException {
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+            reader.skipValue();
+            return JsonNull.INSTANCE;
+        }
+        JsonArray list = new JsonArray();
+        reader.beginArray();
+        while (reader.hasNext()) list.add(readValue(reader, JsonToken.STRING));
+        reader.endArray();
+        return list;
+    }
+
     /** Reads a whole number or throws. getAsInt() quietly turned 19.99 into 19 and 4294967297 into 1. */
     private static int wholeNumber(JsonElement e) {
-        String text = e.getAsString();
-        if (text.length() > 20) throw new NumberFormatException("too long");  // huge numbers are slow to convert
-        return new BigDecimal(text).intValueExact();
+        // Always quick: Gson has already refused a number of more than about 1,000 characters
+        return new BigDecimal(e.getAsString()).intValueExact();
     }
 
     /** Takes the raw query: splitting comes before decoding, so an encoded & or + stays part of the value. */
@@ -608,8 +661,7 @@ public class BooksServer {
     private static void sendJson(HttpExchange ex, int code, Object result, String err) throws IOException {
         JsonObject resp = new JsonObject();
         if (result != null) {
-            if (result instanceof Integer)     resp.addProperty("result", (Integer) result);
-            else if (result instanceof String) resp.addProperty("result", (String) result);
+            if (result instanceof Integer) resp.addProperty("result", (Integer) result);
             else if (result instanceof JsonElement) resp.add("result", (JsonElement) result);
         }
         if (err != null) resp.addProperty("errorMessage", err);
