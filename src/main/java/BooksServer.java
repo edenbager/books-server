@@ -31,7 +31,7 @@ public class BooksServer {
             this.author = author;
             this.year = year;
             this.price = price;
-            this.genres = new ArrayList<>(genres);
+            this.genres = new ArrayList<>(new LinkedHashSet<>(genres));  // each genre once, in the order given
         }
     }
 

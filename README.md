@@ -90,7 +90,7 @@ curl -X PUT "localhost:8574/logs/level?logger-name=books-logger&logger-level=DEB
 
 ## Tests
 
-79 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
+80 tests (JUnit 4). Most start the real server on a free port and call it over HTTP. They cover create, read, update and delete, every validation error, filtering and sorting, logger levels, and the query-parsing helpers. They also pin down a bug: an unknown genre used to be accepted on create, and the book could then never be found by the genre filter.
 
 `EdgeCasesTest` holds the bugs found in a later review: a price of 19.99 was stored as 19, an author with `+`, `&` or `%` broke the filter, `/bookshop` answered like `/books`, one stalled client blocked everyone, broken JSON was accepted, and a line break in a title could forge a log line. It also made replies on an open connection faster, from about 44 ms to 1 ms.
 
